@@ -10,7 +10,10 @@ is written on this Mac by Apple Intelligence (FoundationModels); nothing is sent
   passes summarising requests to the native handler), `extract.js` (article text + multi-page collection),
   `content.js` (the panel).
 - `Extension/SafariWebExtensionHandler.swift` – native side of each message.
-- `Shared/Summarizer.swift` – the on-device model: notes per ~5,000-character piece ("part"), then the TLDR ("final").
+- `Shared/Summarizer.swift` – the on-device model. The summary is prose: the thesis first, then the points that
+  carry it, in 2 to 4 short paragraphs. The model reads about 5,000 words at once (8,192 tokens), so most articles
+  are summarised in one pass ("whole"); a longer one is cut into sections ("split"), each gets prose notes ("part"),
+  and the summary is written from the notes ("final").
 - `App/TLDRApp.swift` – the container app (status + link to Safari's settings) and a test mode.
 - `project.yml` – XcodeGen; team 3EP2R6597B, bundle ids `com.jnaina.tldr` / `com.jnaina.tldr.Extension`, macOS 26+.
 
@@ -35,5 +38,11 @@ Loads the page in WebKit, runs the extension's own `extract.js` and the same sum
   shares "font-bold" with the h1 and once cut the article in half. On such pages a page-level rel="next" is ignored
   and only pager links inside the main article are followed. The panel says how many other articles were ignored.
 - Navigation, sidebars, footers, captions and link lists are skipped. A trailing newsletter promo can slip through.
-- The model's context is small, so long articles are summarised in pieces and then combined; a piece the model
-  declines is replaced by its first sentences so the summary still completes.
+- The first version cut every article into 5,000-character pieces, took bullet notes on each and combined them
+  into an overview plus bullet points. That listed facts without saying what the article argued. Reading the whole
+  article in one pass, with instructions to state the thesis and then explain the supporting points, gave a far
+  better summary from the same model (4 Dec 2026).
+- `tokenCount` and `contextSize` need macOS 26.4; older systems fall back to an estimate and a 4,096-token window.
+- A section the model declines is replaced by its first sentences so the summary still completes.
+- The small model sometimes blurs who did what (e.g. listing someone who commented elsewhere among the people at
+  a hearing). Check names against the article before quoting a summary.

@@ -98,7 +98,7 @@ final class PageTester: NSObject, WKNavigationDelegate {
         ran = true
         guard let path = Bundle.main.builtInPlugInsURL?.appendingPathComponent("TLDR Extension.appex/Contents/Resources/extract.js"),
               let js = try? String(contentsOf: path, encoding: .utf8) else { finish("ERROR: extract.js not found in the extension"); return }
-        let body = js + "\nconst r = await TLDRExtract.collect(document, location.href, {}); return JSON.stringify({title: r.title, pages: r.pages, chars: r.chars, parts: TLDRExtract.chunks(r.blocks, 5000), blocks: r.blocks.length, others: r.others || 0, debug: (() => { const H = TLDRExtract.mainHeading(document, location.href); const B = H ? TLDRExtract.nextHeadline(document, H, location.href) : null; const d = (h) => h ? h.tagName + ' \"' + h.textContent.replace(/\\s+/g, ' ').trim().slice(0, 50) + '\" class=[' + h.className + '] link=' + ((h.querySelector('a[href]') || h.closest('a[href]') || {getAttribute: () => '-'}).getAttribute('href')) : 'none'; return 'main: ' + d(H) + ' | next: ' + d(B); })()});"
+        let body = js + "\nconst r = await TLDRExtract.collect(document, location.href, {}); return JSON.stringify({title: r.title, pages: r.pages, chars: r.chars, parts: [r.blocks.join('\\n')], blocks: r.blocks.length, others: r.others || 0, debug: (() => { const H = TLDRExtract.mainHeading(document, location.href); const B = H ? TLDRExtract.nextHeadline(document, H, location.href) : null; const d = (h) => h ? h.tagName + ' \"' + h.textContent.replace(/\\s+/g, ' ').trim().slice(0, 50) + '\" class=[' + h.className + '] link=' + ((h.querySelector('a[href]') || h.closest('a[href]') || {getAttribute: () => '-'}).getAttribute('href')) : 'none'; return 'main: ' + d(H) + ' | next: ' + d(B); })()});"
         Task { @MainActor in
             do {
                 note("running the reader script")
@@ -111,16 +111,25 @@ final class PageTester: NSObject, WKNavigationDelegate {
                 let title = o["title"] as? String ?? ""
                 var log = "URL: \(url.absoluteString)\nTitle: \(title)\nPages: \(o["pages"] ?? 0) · characters: \(o["chars"] ?? 0) · blocks: \(o["blocks"] ?? 0) · parts: \(parts.count) · other articles ignored: \(o["others"] ?? 0)\nHeadlines: \(o["debug"] ?? "")\n"
                 if parts.isEmpty || (o["chars"] as? Int ?? 0) < 400 { finish(log + "ERROR: too little article text found"); return }
-                let t0 = Date(); var notes: [String] = []
-                for (i, p) in parts.enumerated() {
-                    let r = await Summarizer.handle(["op": "part", "title": title, "text": p])
-                    if let e = r["error"] as? String { finish(log + "ERROR part \(i + 1): \(e)"); return }
-                    notes.append(r["notes"] as? String ?? "")
-                    note("part \(i + 1)/\(parts.count) done")
-                    log += "part \(i + 1)/\(parts.count): \(p.count) chars -> \(notes.last!.count) chars of notes, \(Int(Date().timeIntervalSince(t0))) s\n"
+                let t0 = Date()
+                let text = parts.joined()
+                let sections = await Summarizer.split(text)
+                log += "sections: \(sections.count) (\(sections.map { String($0.count) }.joined(separator: ", ")) chars)\n"
+                var r: [String: Any]
+                if sections.count == 1 {
+                    r = await Summarizer.handle(["op": "whole", "title": title, "text": sections[0]])
+                } else {
+                    var notes: [String] = []
+                    for (i, p) in sections.enumerated() {
+                        let n = await Summarizer.handle(["op": "part", "title": title, "text": p, "index": i + 1, "count": sections.count])
+                        if let e = n["error"] as? String { finish(log + "ERROR section \(i + 1): \(e)"); return }
+                        notes.append(n["notes"] as? String ?? "")
+                        note("section \(i + 1)/\(sections.count) done")
+                    }
+                    r = await Summarizer.handle(["op": "final", "title": title, "notes": notes])
                 }
-                let r = await Summarizer.handle(["op": "final", "title": title, "notes": notes])
-                log += "total \(Int(Date().timeIntervalSince(t0))) s\n---- TLDR ----\n" + ((r["summary"] as? String) ?? "ERROR: \(r["error"] ?? "")")
+                let sum = (r["summary"] as? String) ?? "ERROR: \(r["error"] ?? "")"
+                log += "total \(Int(Date().timeIntervalSince(t0))) s · \(sum.split(separator: " ").count) words\n---- TLDR ----\n" + sum
                 finish(log)
             } catch { finish("ERROR: \(error.localizedDescription)") }
         }

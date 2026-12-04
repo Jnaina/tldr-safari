@@ -1,4 +1,4 @@
-// TLDR panel: reads the article (all its pages), asks for the summary piece by piece, shows it as plain text.
+// TLDR panel: reads the article (all its pages), asks for the summary (in sections only if the article is very long), shows it as plain text.
 // Runs each time the toolbar button is clicked; a second click closes the panel.
 (function () {
   'use strict';
@@ -13,7 +13,7 @@
   const shadow = host.attachShadow({ mode: 'closed' });
   const css = `
     :host { all: initial; }
-    .panel { position: fixed; top: 16px; right: 16px; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+    .panel { position: fixed; top: 16px; right: 16px; width: min(500px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
       display: flex; flex-direction: column; z-index: 2147483647; box-sizing: border-box;
       font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #1d1d1f;
       background: #fbfbfd; border: 1px solid rgba(0,0,0,.14); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.28); }
@@ -86,17 +86,27 @@
     titleEl.textContent = art.title;
     if (art.chars < 400) { fail('There is no article on this page to summarise (too little text found).'); return; }
 
-    const parts = TLDRExtract.chunks(art.blocks, 5000);
-    const notes = [];
-    for (let i = 0; i < parts.length; i++) {
-      status.textContent = parts.length > 1 ? 'Summarising… part ' + (i + 1) + ' of ' + parts.length : 'Summarising…';
-      const r = await ask({ op: 'part', title: art.title, text: parts[i] });
-      if (closed) return;
-      if (r.error) { fail(r.error); return; }
-      notes.push(r.notes);
+    const text = art.blocks.join('\n');
+    status.textContent = 'Summarising…';
+    const plan = await ask({ op: 'split', title: art.title, text: text });
+    if (closed) return;
+    if (plan.error) { fail(plan.error); return; }
+    const sections = plan.sections || [text];
+    let r;
+    if (sections.length === 1) {
+      r = await ask({ op: 'whole', title: art.title, text: sections[0] });
+    } else {                                   // a long article: notes per section, then the summary from the notes
+      const notes = [];
+      for (let i = 0; i < sections.length; i++) {
+        status.textContent = 'Reading a long article… section ' + (i + 1) + ' of ' + sections.length;
+        const n = await ask({ op: 'part', title: art.title, text: sections[i], index: i + 1, count: sections.length });
+        if (closed) return;
+        if (n.error) { fail(n.error); return; }
+        notes.push(n.notes);
+      }
+      status.textContent = 'Writing the summary…';
+      r = await ask({ op: 'final', title: art.title, notes: notes });
     }
-    status.textContent = 'Writing the summary…';
-    const r = await ask({ op: 'final', title: art.title, notes: notes });
     if (closed) return;
     if (r.error) { fail(r.error); return; }
     status.hidden = true;
