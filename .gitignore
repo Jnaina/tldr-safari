@@ -1,0 +1,5 @@
+build/
+TLDR.xcodeproj/
+.DS_Store
+xcuserdata/
+*.bak-*
